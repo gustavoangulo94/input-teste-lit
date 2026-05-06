@@ -1,0 +1,39 @@
+{
+  "name": "input-teste-lit",
+  "version": "0.1.0",
+  "description": "Web Component em Lit para envio de texto e transcricao de audio.",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/input-teste-lit.umd.cjs",
+  "module": "./dist/input-teste-lit.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/input-teste-lit.js",
+      "require": "./dist/input-teste-lit.umd.cjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "lit": "^3.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@vitest/coverage-v8": "^2.1.8",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}
