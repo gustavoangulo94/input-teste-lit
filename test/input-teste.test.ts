@@ -240,7 +240,7 @@ describe("input-teste", () => {
   it("exibe erro quando permissao do microfone falha", async () => {
     Object.defineProperty(navigator, "mediaDevices", {
       value: {
-        getUserMedia: vi.fn().mockRejectedValue(new Error("sem permissao")),
+        getUserMedia: vi.fn().mockRejectedValue(new Error("Permission denied")),
       },
       configurable: true,
     });
@@ -255,7 +255,60 @@ describe("input-teste", () => {
     await element.updateComplete;
 
     expect(errorSpy.mock.calls[0][0].detail).toEqual({
-      message: "sem permissao",
+      message:
+        "O microfone foi bloqueado pelo navegador, pelo app ou pelo sistema. Verifique as permissões do ambiente e tente novamente.",
+      cause: {
+        name: "Error",
+        message: "Permission denied",
+      },
+    });
+  });
+
+  it("trata SecurityError como bloqueio do ambiente", async () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(
+          new DOMException("Blocked by browser policy", "SecurityError"),
+        ),
+      },
+      configurable: true,
+    });
+    const element = await createElement();
+    const errorSpy = vi.fn();
+    element.addEventListener("input-teste-error", errorSpy);
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    await element.updateComplete;
+
+    expect(errorSpy.mock.calls[0][0].detail.message).toBe(
+      "O microfone foi bloqueado pelo navegador, pelo app ou pelo sistema. Verifique as permissões do ambiente e tente novamente.",
+    );
+    expect(errorSpy.mock.calls[0][0].detail.cause.name).toBe("SecurityError");
+  });
+
+  it("mantem mensagem generica quando erro nao e Error", async () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue("falha"),
+      },
+      configurable: true,
+    });
+    const element = await createElement();
+    const errorSpy = vi.fn();
+    element.addEventListener("input-teste-error", errorSpy);
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    await element.updateComplete;
+
+    expect(errorSpy.mock.calls[0][0].detail).toEqual({
+      message: "Erro ao gravar áudio.",
+      cause: undefined,
     });
   });
 });

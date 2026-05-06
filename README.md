@@ -88,6 +88,8 @@ O botao de microfone usa as APIs nativas do navegador:
 
 Ao parar a gravacao, o componente cria um `File` chamado `gravacao.webm` e envia esse arquivo para o adapter configurado. Em navegadores sem suporte ou sem permissao de microfone, o componente emite `input-teste-error`.
 
+Se aparecer erro de microfone mesmo apos aceitar a permissao no prompt do navegador, o bloqueio pode estar no app hospedeiro, no macOS ou em uma politica do browser. No macOS, verifique em Ajustes do Sistema > Privacidade e Seguranca > Microfone se o navegador/app usado para abrir `http://localhost:5173/` esta liberado. Depois recarregue a pagina e tente gravar novamente.
+
 ## Onde alterar a requisicao de transcricao
 
 O ponto principal esta em:

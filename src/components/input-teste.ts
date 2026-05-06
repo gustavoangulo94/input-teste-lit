@@ -390,10 +390,46 @@ export class InputTeste extends LitElement {
     this.recording = false;
     this.clearRecordingTimer();
     this.stopMediaTracks();
-    const message =
-      error instanceof Error ? error.message : "Erro ao gravar audio.";
+    const message = this.getRecordingErrorMessage(error);
     this.errorMessage = message;
-    this.emitEvent("input-teste-error", { message });
+    this.emitEvent("input-teste-error", {
+      message,
+      cause: this.getErrorCause(error),
+    });
+  }
+
+  private getRecordingErrorMessage(error: unknown) {
+    if (this.isMicrophoneBlockedError(error)) {
+      return "O microfone foi bloqueado pelo navegador, pelo app ou pelo sistema. Verifique as permissões do ambiente e tente novamente.";
+    }
+
+    return error instanceof Error ? error.message : "Erro ao gravar áudio.";
+  }
+
+  private isMicrophoneBlockedError(error: unknown) {
+    if (error instanceof DOMException) {
+      return error.name === "NotAllowedError" || error.name === "SecurityError";
+    }
+
+    return error instanceof Error && /permission denied|notallowed|security/i.test(error.message);
+  }
+
+  private getErrorCause(error: unknown) {
+    if (error instanceof DOMException) {
+      return {
+        name: error.name,
+        message: error.message,
+      };
+    }
+
+    if (error instanceof Error) {
+      return {
+        name: error.name,
+        message: error.message,
+      };
+    }
+
+    return undefined;
   }
 
   private clearRecordingTimer() {
