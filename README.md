@@ -1,8 +1,10 @@
 # input-teste-lit
 
-Web Component em Lit que exporta a tag `<input-teste>` para envio de texto comum e transcricao de audio.
+Web Component em Lit que exporta a tag `<input-teste>` para envio de texto comum e gravacao de audio no navegador.
 
 O projeto usa mock local por padrao para evitar chamadas reais e custos. A integracao com OpenAI fica isolada em um adapter opcional, facil de trocar depois pela API de homologacao.
+
+O layout do componente e apenas a barra de input inspirada no exemplo iOS: botao de adicionar, campo "Digite aqui", botao visual de camera e botao de microfone. Nao existe upload de arquivo; o audio e capturado via `MediaRecorder`.
 
 ## Requisitos
 
@@ -77,6 +79,15 @@ input?.addEventListener("input-teste-transcription-success", (event) => {
 });
 ```
 
+## Gravacao de audio
+
+O botao de microfone usa as APIs nativas do navegador:
+
+- `navigator.mediaDevices.getUserMedia({ audio: true })`
+- `MediaRecorder`
+
+Ao parar a gravacao, o componente cria um `File` chamado `gravacao.webm` e envia esse arquivo para o adapter configurado. Em navegadores sem suporte ou sem permissao de microfone, o componente emite `input-teste-error`.
+
 ## Onde alterar a requisicao de transcricao
 
 O ponto principal esta em:
@@ -95,7 +106,7 @@ VITE_TRANSCRIPTION_API_URL=https://sua-api-homologacao.exemplo.com/transcription
 
 O adapter de homologacao envia `multipart/form-data` com:
 
-- `audio`: arquivo de audio.
+- `audio`: arquivo gerado pela gravacao no navegador.
 - `text`: texto opcional digitado no componente.
 
 Ele aceita resposta no formato:

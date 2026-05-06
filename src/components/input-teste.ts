@@ -4,7 +4,6 @@ import { createTranscriptionClient } from "../services/transcription-client";
 import type {
   SubmitPayload,
   TranscriptionClient,
-  TranscriptionResult,
 } from "../types/transcription";
 
 @customElement("input-teste")
@@ -19,16 +18,27 @@ export class InputTeste extends LitElement {
   private textValue = "";
 
   @state()
-  private audioFile?: File;
+  private recordedAudio?: File;
 
   @state()
   private loading = false;
+
+  @state()
+  private recording = false;
+
+  @state()
+  private recordingSeconds = 0;
 
   @state()
   private transcription = "";
 
   @state()
   private errorMessage = "";
+
+  private mediaRecorder?: MediaRecorder;
+  private mediaStream?: MediaStream;
+  private audioChunks: BlobPart[] = [];
+  private recordingTimer?: number;
 
   static styles = css`
     :host {
@@ -41,19 +51,11 @@ export class InputTeste extends LitElement {
 
     form {
       display: grid;
-      gap: 16px;
-      padding: 20px;
-      border: 1px solid #d9dee7;
-      border-radius: 8px;
+      gap: 12px;
+      border-radius: 18px;
+      padding: 10px 14px 12px;
       background: #ffffff;
-      box-shadow: 0 10px 24px rgb(23 32 42 / 8%);
-    }
-
-    label {
-      display: grid;
-      gap: 8px;
-      font-size: 0.95rem;
-      font-weight: 600;
+      box-shadow: 0 10px 24px rgb(23 32 42 / 10%);
     }
 
     input,
@@ -63,36 +65,70 @@ export class InputTeste extends LitElement {
     }
 
     input[type="text"],
-    input[type="file"],
     textarea {
       min-width: 0;
-      border: 1px solid #c8d0dc;
-      border-radius: 6px;
-      padding: 10px 12px;
+      border: 0;
+      border-radius: 0;
+      padding: 0;
       background: #ffffff;
       color: #17202a;
+      outline: none;
     }
 
-    textarea {
-      min-height: 104px;
-      resize: vertical;
+    .composer-row {
+      display: grid;
+      grid-template-columns: 40px 1fr 40px 40px;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
     }
 
-    button {
-      width: fit-content;
+    .text-input {
+      width: 100%;
       min-height: 40px;
+      font-size: 1rem;
+    }
+
+    .icon-button {
+      display: inline-grid;
+      width: 40px;
+      height: 40px;
+      place-items: center;
       border: 0;
-      border-radius: 6px;
-      padding: 0 18px;
-      background: #0f766e;
-      color: #ffffff;
-      font-weight: 700;
+      border-radius: 50%;
+      background: transparent;
+      color: #6b7280;
       cursor: pointer;
     }
 
-    button:disabled {
-      background: #80919f;
+    .icon-button svg {
+      width: 22px;
+      height: 22px;
+      stroke: currentColor;
+    }
+
+    .icon-button:disabled {
+      color: #a3acb8;
       cursor: not-allowed;
+    }
+
+    .mic {
+      color: #667085;
+    }
+
+    .mic.recording {
+      background: #fff1ed;
+      color: #e54818;
+    }
+
+    .status {
+      display: flex;
+      min-height: 24px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      color: #6b7280;
+      font-size: 0.9rem;
     }
 
     .message {
@@ -103,45 +139,80 @@ export class InputTeste extends LitElement {
     .error {
       color: #b42318;
     }
+
+    .transcription {
+      display: grid;
+      gap: 8px;
+      border-top: 1px solid #edf0f4;
+      padding-top: 12px;
+      color: #475467;
+      font-size: 0.92rem;
+      font-weight: 700;
+    }
+
+    textarea {
+      min-height: 84px;
+      resize: vertical;
+      color: #17202a;
+      font-weight: 500;
+    }
   `;
 
   render() {
     return html`
-      <form @submit=${this.handleSubmit}>
-        <label>
-          Texto
+      <form aria-label="Input de mensagem com voz" @submit=${this.handleSubmit}>
+        <div class="composer-row">
+          <button
+            class="icon-button"
+            type="button"
+            aria-label="Adicionar"
+            ?disabled=${this.loading || this.recording}
+          >
+            ${this.renderPlusIcon()}
+          </button>
+
           <input
+            class="text-input"
             name="text"
             type="text"
             .value=${this.textValue}
-            placeholder="Digite um texto"
-            ?disabled=${this.loading}
+            placeholder="Digite aqui"
+            ?disabled=${this.loading || this.recording}
             @input=${this.handleTextInput}
           />
-        </label>
 
-        <label>
-          Audio para transcricao
-          <input
-            name="audio"
-            type="file"
-            accept="audio/*"
+          <button
+            class="icon-button"
+            type="submit"
+            aria-label=${this.buttonLabel}
+            ?disabled=${this.loading || this.recording}
+          >
+            ${this.renderCameraIcon()}
+          </button>
+
+          <button
+            class=${`icon-button mic ${this.recording ? "recording" : ""}`}
+            type="button"
+            aria-label=${this.recording ? "Parar gravacao" : "Gravar audio"}
             ?disabled=${this.loading}
-            @change=${this.handleAudioChange}
-          />
-        </label>
+            @click=${this.toggleRecording}
+          >
+            ${this.recording ? this.renderStopIcon() : this.renderMicIcon()}
+          </button>
+        </div>
 
-        <button type="submit" ?disabled=${this.loading}>
-          ${this.loading ? "Enviando..." : this.buttonLabel}
-        </button>
+        <div class="status" aria-live="polite">
+          <span>${this.statusText}</span>
+          ${this.recordedAudio ? html`<span>${this.recordedAudio.name}</span>` : null}
+        </div>
 
         ${this.errorMessage
           ? html`<p class="message error" role="alert">${this.errorMessage}</p>`
           : null}
         ${this.transcription
           ? html`
-              <label>
-                Transcricao
+              <label class="transcription">
+                Transcrição
                 <textarea readonly .value=${this.transcription}></textarea>
               </label>
             `
@@ -155,9 +226,61 @@ export class InputTeste extends LitElement {
     this.textValue = input.value;
   }
 
-  private handleAudioChange(event: Event) {
-    const input = event.target as HTMLInputElement;
-    this.audioFile = input.files?.[0];
+  private renderPlusIcon() {
+    return html`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" stroke-width="2" stroke-linecap="round" />
+    </svg>`;
+  }
+
+  private renderMicIcon() {
+    return html`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Z"
+        stroke-width="2"
+      />
+      <path
+        d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"
+        stroke-width="2"
+        stroke-linecap="round"
+      />
+    </svg>`;
+  }
+
+  private renderCameraIcon() {
+    return html`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M8 7h1.5l1-2h3l1 2H16a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-5a4 4 0 0 1 4-4Z"
+        stroke-width="2"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"
+        stroke-width="2"
+        stroke-linejoin="round"
+      />
+    </svg>`;
+  }
+
+  private renderStopIcon() {
+    return html`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <rect x="7" y="7" width="10" height="10" rx="2" />
+    </svg>`;
+  }
+
+  private get statusText() {
+    if (this.loading) {
+      return "Transcrevendo audio...";
+    }
+
+    if (this.recording) {
+      return `Gravando ${this.formatSeconds(this.recordingSeconds)}`;
+    }
+
+    if (this.recordedAudio) {
+      return "Áudio gravado e enviado para transcrição.";
+    }
+
+    return "Toque no microfone para gravar um áudio.";
   }
 
   private async handleSubmit(event: SubmitEvent) {
@@ -167,12 +290,80 @@ export class InputTeste extends LitElement {
 
     const payload: SubmitPayload = {
       text: this.textValue,
-      audio: this.audioFile,
+      audio: this.recordedAudio,
     };
 
     this.emitEvent("input-teste-submit", payload);
+  }
 
-    if (!this.audioFile) {
+  private async toggleRecording() {
+    if (this.recording) {
+      this.stopRecording();
+      return;
+    }
+
+    await this.startRecording();
+  }
+
+  private async startRecording() {
+    this.errorMessage = "";
+    this.transcription = "";
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      this.handleRecordingError(
+        new Error("Gravação de áudio não suportada neste navegador."),
+      );
+      return;
+    }
+
+    try {
+      this.audioChunks = [];
+      this.recordedAudio = undefined;
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this.mediaRecorder = new MediaRecorder(this.mediaStream);
+      this.mediaRecorder.addEventListener("dataavailable", (event) => {
+        if (event.data.size > 0) {
+          this.audioChunks.push(event.data);
+        }
+      });
+      this.mediaRecorder.addEventListener("stop", () => {
+        void this.handleRecordingStop();
+      });
+      this.mediaRecorder.start();
+      this.recording = true;
+      this.recordingSeconds = 0;
+      this.recordingTimer = window.setInterval(() => {
+        this.recordingSeconds += 1;
+      }, 1000);
+    } catch (error) {
+      this.handleRecordingError(error);
+    }
+  }
+
+  private stopRecording() {
+    if (!this.mediaRecorder || this.mediaRecorder.state === "inactive") {
+      return;
+    }
+
+    this.mediaRecorder.stop();
+  }
+
+  private async handleRecordingStop() {
+    this.recording = false;
+    this.clearRecordingTimer();
+    this.stopMediaTracks();
+
+    const blob = new Blob(this.audioChunks, { type: "audio/webm" });
+    this.recordedAudio = new File([blob], "gravacao.webm", {
+      type: blob.type || "audio/webm",
+    });
+    this.audioChunks = [];
+
+    await this.transcribeRecordedAudio();
+  }
+
+  private async transcribeRecordedAudio() {
+    if (!this.recordedAudio) {
       return;
     }
 
@@ -180,7 +371,7 @@ export class InputTeste extends LitElement {
 
     try {
       const result = await this.transcriptionClient.transcribe({
-        audio: this.audioFile,
+        audio: this.recordedAudio,
         text: this.textValue,
       });
       this.transcription = result.text;
@@ -193,6 +384,32 @@ export class InputTeste extends LitElement {
     } finally {
       this.loading = false;
     }
+  }
+
+  private handleRecordingError(error: unknown) {
+    this.recording = false;
+    this.clearRecordingTimer();
+    this.stopMediaTracks();
+    const message =
+      error instanceof Error ? error.message : "Erro ao gravar audio.";
+    this.errorMessage = message;
+    this.emitEvent("input-teste-error", { message });
+  }
+
+  private clearRecordingTimer() {
+    if (this.recordingTimer) {
+      window.clearInterval(this.recordingTimer);
+      this.recordingTimer = undefined;
+    }
+  }
+
+  private stopMediaTracks() {
+    this.mediaStream?.getTracks().forEach((track) => track.stop());
+    this.mediaStream = undefined;
+  }
+
+  private formatSeconds(value: number) {
+    return value.toString().padStart(2, "0") + "s";
   }
 
   private emitEvent<TDetail>(name: string, detail: TDetail) {

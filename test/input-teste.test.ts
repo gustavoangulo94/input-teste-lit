@@ -5,8 +5,26 @@ import type {
   TranscriptionResult,
 } from "../src/types/transcription";
 
-function createAudioFile(name = "sample.webm") {
-  return new File(["audio"], name, { type: "audio/webm" });
+class FakeMediaRecorder extends EventTarget {
+  static instances: FakeMediaRecorder[] = [];
+
+  state: RecordingState = "inactive";
+
+  constructor(public readonly stream: MediaStream) {
+    super();
+    FakeMediaRecorder.instances.push(this);
+  }
+
+  start() {
+    this.state = "recording";
+  }
+
+  stop() {
+    this.state = "inactive";
+    const data = new Blob(["audio"], { type: "audio/webm" });
+    this.dispatchEvent(new BlobEvent("dataavailable", { data }));
+    this.dispatchEvent(new Event("stop"));
+  }
 }
 
 async function nextFrame() {
@@ -24,18 +42,48 @@ async function createElement(client?: TranscriptionClient) {
 }
 
 describe("input-teste", () => {
+  let originalMediaRecorder: typeof MediaRecorder | undefined;
+
   beforeEach(() => {
     document.body.innerHTML = "";
+    FakeMediaRecorder.instances = [];
+    originalMediaRecorder = globalThis.MediaRecorder;
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+    vi.stubGlobal("BlobEvent", class extends Event {
+      data: Blob;
+
+      constructor(type: string, init: { data: Blob }) {
+        super(type);
+        this.data = init.data;
+      }
+    });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+      configurable: true,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (originalMediaRecorder) {
+      vi.stubGlobal("MediaRecorder", originalMediaRecorder);
+    }
   });
 
   it("renderiza os campos principais", async () => {
     const element = await createElement();
 
     expect(element.shadowRoot?.querySelector('input[name="text"]')).toBeTruthy();
-    expect(element.shadowRoot?.querySelector('input[name="audio"]')).toBeTruthy();
-    expect(element.shadowRoot?.querySelector("button")?.textContent?.trim()).toBe(
-      "Enviar",
-    );
+    expect(element.shadowRoot?.querySelector('input[type="file"]')).toBeNull();
+    expect(
+      element.shadowRoot?.querySelector('[aria-label="Gravar audio"]'),
+    ).toBeTruthy();
+    expect(element.shadowRoot?.querySelector('[aria-label="Adicionar"]')).toBeTruthy();
+    expect(element.shadowRoot?.querySelector('[aria-label="Enviar"]')).toBeTruthy();
   });
 
   it("permite customizar o label do botao", async () => {
@@ -44,12 +92,10 @@ describe("input-teste", () => {
     document.body.append(element);
     await element.updateComplete;
 
-    expect(element.shadowRoot?.querySelector("button")?.textContent?.trim()).toBe(
-      "Transcrever",
-    );
+    expect(element.shadowRoot?.querySelector('[aria-label="Transcrever"]')).toBeTruthy();
   });
 
-  it("emite submit com texto sem exigir audio", async () => {
+  it("emite submit com texto sem exigir audio gravado", async () => {
     const element = await createElement();
     const submitSpy = vi.fn();
     element.addEventListener("input-teste-submit", submitSpy);
@@ -71,7 +117,7 @@ describe("input-teste", () => {
     });
   });
 
-  it("transcreve audio e emite evento de sucesso", async () => {
+  it("grava audio, transcreve e emite evento de sucesso", async () => {
     const result: TranscriptionResult = {
       provider: "mock",
       text: "transcricao pronta",
@@ -89,29 +135,56 @@ describe("input-teste", () => {
     textInput!.value = "contexto";
     textInput!.dispatchEvent(new InputEvent("input", { bubbles: true }));
 
-    const audioInput = element.shadowRoot?.querySelector<HTMLInputElement>(
-      'input[name="audio"]',
-    );
-    const audio = createAudioFile();
-    Object.defineProperty(audioInput, "files", {
-      value: [audio],
-      configurable: true,
-    });
-    audioInput!.dispatchEvent(new Event("change", { bubbles: true }));
-
     element.shadowRoot
-      ?.querySelector("form")
-      ?.dispatchEvent(new SubmitEvent("submit", { bubbles: true }));
-
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
     await nextFrame();
     await element.updateComplete;
 
-    expect(client.transcribe).toHaveBeenCalledWith({ audio, text: "contexto" });
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+      audio: true,
+    });
+    expect(element.shadowRoot?.textContent).toContain("Gravando 00s");
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Parar gravacao"]')
+      ?.click();
+    await nextFrame();
+    await nextFrame();
+    await element.updateComplete;
+
+    expect(client.transcribe).toHaveBeenCalledWith({
+      audio: expect.any(File),
+      text: "contexto",
+    });
     expect(successSpy).toHaveBeenCalledTimes(1);
     expect(successSpy.mock.calls[0][0].detail).toEqual(result);
     expect(element.shadowRoot?.querySelector("textarea")?.value).toBe(
       "transcricao pronta",
     );
+  });
+
+  it("inclui o audio gravado no submit posterior", async () => {
+    const element = await createElement();
+    const submitSpy = vi.fn();
+    element.addEventListener("input-teste-submit", submitSpy);
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Parar gravacao"]')
+      ?.click();
+    await nextFrame();
+    await nextFrame();
+    await element.updateComplete;
+
+    element.shadowRoot
+      ?.querySelector("form")
+      ?.dispatchEvent(new SubmitEvent("submit", { bubbles: true }));
+
+    expect(submitSpy.mock.calls.at(-1)?.[0].detail.audio).toBeInstanceOf(File);
   });
 
   it("exibe erro e emite evento quando a transcricao falha", async () => {
@@ -122,19 +195,14 @@ describe("input-teste", () => {
     const errorSpy = vi.fn();
     element.addEventListener("input-teste-error", errorSpy);
 
-    const audioInput = element.shadowRoot?.querySelector<HTMLInputElement>(
-      'input[name="audio"]',
-    );
-    Object.defineProperty(audioInput, "files", {
-      value: [createAudioFile()],
-      configurable: true,
-    });
-    audioInput!.dispatchEvent(new Event("change", { bubbles: true }));
-
     element.shadowRoot
-      ?.querySelector("form")
-      ?.dispatchEvent(new SubmitEvent("submit", { bubbles: true }));
-
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Parar gravacao"]')
+      ?.click();
+    await nextFrame();
     await nextFrame();
     await element.updateComplete;
 
@@ -146,5 +214,48 @@ describe("input-teste", () => {
     expect(element.shadowRoot?.querySelector('[role="alert"]')?.textContent).toBe(
       "api fora",
     );
+  });
+
+  it("exibe erro quando navegador nao suporta gravacao", async () => {
+    vi.stubGlobal("MediaRecorder", undefined);
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: undefined,
+      configurable: true,
+    });
+    const element = await createElement();
+    const errorSpy = vi.fn();
+    element.addEventListener("input-teste-error", errorSpy);
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    await element.updateComplete;
+
+    expect(errorSpy.mock.calls[0][0].detail.message).toContain(
+      "Gravação de áudio não suportada",
+    );
+  });
+
+  it("exibe erro quando permissao do microfone falha", async () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new Error("sem permissao")),
+      },
+      configurable: true,
+    });
+    const element = await createElement();
+    const errorSpy = vi.fn();
+    element.addEventListener("input-teste-error", errorSpy);
+
+    element.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[aria-label="Gravar audio"]')
+      ?.click();
+    await nextFrame();
+    await element.updateComplete;
+
+    expect(errorSpy.mock.calls[0][0].detail).toEqual({
+      message: "sem permissao",
+    });
   });
 });

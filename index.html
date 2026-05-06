@@ -16,20 +16,21 @@
       }
 
       main {
-        width: min(760px, calc(100% - 32px));
-        margin: 0 auto;
-        padding: 48px 0;
+        box-sizing: border-box;
+        display: flex;
+        min-height: 100vh;
+        align-items: flex-end;
+        padding: 24px;
       }
 
-      h1 {
-        margin: 0 0 20px;
-        font-size: 2rem;
+      input-teste {
+        width: min(520px, 100%);
+        margin: 0 auto;
       }
     </style>
   </head>
   <body>
     <main>
-      <h1>Demo do &lt;input-teste&gt;</h1>
       <input-teste></input-teste>
     </main>
     <script type="module" src="/src/index.ts"></script>
